@@ -1,0 +1,133 @@
+# Traefik ingress controller, rendered by install-k3s.sh (k3s' bundled Traefik
+# and ServiceLB are disabled). Runs on the host network and binds its listeners
+# to specific addresses, so the VPN/WAN split doesn't depend on firewall rules:
+#
+#   vpn-http    ${VPN_IP}:80    -> redirects to vpn-https
+#   vpn-https   ${VPN_IP}:443   default for every Ingress
+#   public-https ${WAN_IP}:443  only Ingresses annotated
+#                               traefik.ingress.kubernetes.io/router.entrypoints: public-https
+apiVersion: v1
+kind: Namespace
+metadata:
+    name: traefik
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+    name: traefik
+    namespace: traefik
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+    name: traefik
+rules:
+    - apiGroups: [""]
+      resources: [services, secrets, nodes]
+      verbs: [get, list, watch]
+    - apiGroups: [discovery.k8s.io]
+      resources: [endpointslices]
+      verbs: [list, watch]
+    - apiGroups: [networking.k8s.io]
+      resources: [ingresses, ingressclasses]
+      verbs: [get, list, watch]
+    - apiGroups: [networking.k8s.io]
+      resources: [ingresses/status]
+      verbs: [update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+    name: traefik
+roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: traefik
+subjects:
+    - kind: ServiceAccount
+      name: traefik
+      namespace: traefik
+---
+apiVersion: networking.k8s.io/v1
+kind: IngressClass
+metadata:
+    name: traefik
+    annotations:
+        ingressclass.kubernetes.io/is-default-class: "true"
+spec:
+    controller: traefik.io/ingress-controller
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+    name: traefik
+    namespace: traefik
+spec:
+    replicas: 1
+    # Host ports can't be shared, so never run two at once.
+    strategy:
+        type: Recreate
+    selector:
+        matchLabels:
+            app.kubernetes.io/name: traefik
+    template:
+        metadata:
+            labels:
+                app.kubernetes.io/name: traefik
+        spec:
+            serviceAccountName: traefik
+            hostNetwork: true
+            dnsPolicy: ClusterFirstWithHostNet
+            containers:
+                - name: traefik
+                  image: docker.io/library/traefik:v3.8.0
+                  args:
+                      - --global.checkNewVersion=false
+                      - --global.sendAnonymousUsage=false
+                      - --log.level=INFO
+                      - --providers.kubernetesingress=true
+                      - --providers.kubernetesingress.ingressclass=traefik
+                      - --ping=true
+                      - --ping.entryPoint=ping
+                      - --entryPoints.ping.address=127.0.0.1:9180
+                      - --entryPoints.vpn-http.address=${VPN_IP}:80
+                      - --entryPoints.vpn-http.asDefault=true
+                      - --entryPoints.vpn-http.http.redirections.entryPoint.to=vpn-https
+                      - --entryPoints.vpn-http.http.redirections.entryPoint.scheme=https
+                      - --entryPoints.vpn-https.address=${VPN_IP}:443
+                      - --entryPoints.vpn-https.asDefault=true
+                      - --entryPoints.vpn-https.http.tls=true
+                      - --entryPoints.public-https.address=${WAN_IP}:443
+                      - --entryPoints.public-https.http.tls=true
+                  ports:
+                      - name: vpn-http
+                        containerPort: 80
+                      - name: vpn-https
+                        containerPort: 443
+                  readinessProbe:
+                      httpGet:
+                          host: 127.0.0.1
+                          path: /ping
+                          port: 9180
+                      periodSeconds: 10
+                  livenessProbe:
+                      httpGet:
+                          host: 127.0.0.1
+                          path: /ping
+                          port: 9180
+                      periodSeconds: 20
+                  securityContext:
+                      # Root inside the container only to bind ports 80/443 on the host;
+                      # every other capability is dropped.
+                      runAsUser: 0
+                      allowPrivilegeEscalation: false
+                      readOnlyRootFilesystem: true
+                      capabilities:
+                          drop: [ALL]
+                          add: [NET_BIND_SERVICE]
+                  resources:
+                      requests:
+                          cpu: 50m
+                          memory: 64Mi
+                      limits:
+                          memory: 256Mi

@@ -1,0 +1,62 @@
+# Hostnames for hl.example.com. TLS: the wildcard certificate in certificate.yaml.
+#
+# DNS (private zone hl.example.com, resolvable only on your private network):
+#   app, cloud, riptide-api, sync  -> A record to this host's private IP (VPN_IP)
+# hooks is public: see public-webhooks.yaml.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+    name: humanlayer
+    annotations:
+        # Private network only.
+        traefik.ingress.kubernetes.io/router.entrypoints: vpn-https
+spec:
+    ingressClassName: traefik
+    tls:
+        - secretName: humanlayer-wildcard-tls
+          hosts:
+              - app.hl.example.com
+              - cloud.hl.example.com
+              - riptide-api.hl.example.com
+              - sync.hl.example.com
+    rules:
+        - host: app.hl.example.com
+          http:
+              paths:
+                  - path: /
+                    pathType: Prefix
+                    backend:
+                        service:
+                            name: riptide-ui
+                            port:
+                                name: http
+        - host: cloud.hl.example.com
+          http:
+              paths:
+                  - path: /
+                    pathType: Prefix
+                    backend:
+                        service:
+                            name: riptide-cloud
+                            port:
+                                name: http
+        - host: riptide-api.hl.example.com
+          http:
+              paths:
+                  - path: /
+                    pathType: Prefix
+                    backend:
+                        service:
+                            name: riptide-api
+                            port:
+                                name: http
+        - host: sync.hl.example.com
+          http:
+              paths:
+                  - path: /
+                    pathType: Prefix
+                    backend:
+                        service:
+                            name: riptide-electric-proxy
+                            port:
+                                name: http

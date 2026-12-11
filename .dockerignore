@@ -17,3 +17,7 @@
 
 # sst
 **/.sst
+
+# self-host k8s secrets never go into a build context
+deploy/k8s/overlays/*/env/secrets.env
+deploy/k8s/overlays/*/env/*.pem

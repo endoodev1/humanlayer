@@ -1,0 +1,14 @@
+# Generates the humanlayer-config ConfigMap and humanlayer-secrets Secret.
+# Shared by ../app and ../migrate so both get identical (hash-suffixed) names.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+configMapGenerator:
+    - name: humanlayer-config
+      envs:
+          - config.env
+secretGenerator:
+    - name: humanlayer-secrets
+      envs:
+          - secrets.env
+      files:
+          - GITHUB_APP_PRIVATE_KEY=github-app-private-key.pem

@@ -1,0 +1,109 @@
+# Electric sync server. SINGLETON: exactly one pod, never two at once.
+# A StatefulSet with replicas: 1 stops the old pod before starting the new one.
+# Its shape cache lives on a PVC, so restarts don't trigger a full cold re-sync.
+# Internal only: browsers reach it through riptide-electric-proxy (sync.<domain>).
+apiVersion: v1
+kind: Service
+metadata:
+    name: electric
+spec:
+    selector:
+        app.kubernetes.io/name: electric
+    ports:
+        - name: http
+          port: 3000
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+    name: electric
+spec:
+    serviceName: electric
+    replicas: 1
+    podManagementPolicy: OrderedReady
+    updateStrategy:
+        type: RollingUpdate
+    selector:
+        matchLabels:
+            app.kubernetes.io/name: electric
+    template:
+        metadata:
+            labels:
+                app.kubernetes.io/name: electric
+        spec:
+            # Don't inject <SERVICE>_PORT env vars: ELECTRIC_PORT=tcp://... would crash Electric.
+            enableServiceLinks: false
+            # Electric holds a Postgres advisory lock; give it time to release on shutdown.
+            terminationGracePeriodSeconds: 60
+            containers:
+                - name: electric
+                  image: docker.io/electricsql/electric:1.7.12
+                  env:
+                      - name: DATABASE_URL
+                        valueFrom:
+                            secretKeyRef:
+                                name: humanlayer-secrets
+                                key: DATABASE_URL
+                      - name: ELECTRIC_SECRET
+                        valueFrom:
+                            secretKeyRef:
+                                name: humanlayer-secrets
+                                key: ELECTRIC_SECRET
+                      - name: ELECTRIC_PORT
+                        value: '3000'
+                      - name: ELECTRIC_STORAGE_DIR
+                        value: /var/lib/electric
+                      - name: ELECTRIC_REPLICATION_STREAM_ID
+                        value: humanlayer
+                      - name: ELECTRIC_LOG_COLORS
+                        value: 'false'
+                      - name: ELECTRIC_TCP_READ_TIMEOUT
+                        value: 120s
+                      - name: ELECTRIC_DB_POOL_SIZE
+                        value: '10'
+                      - name: ELECTRIC_MAX_SHAPES
+                        value: '5000'
+                      - name: ELECTRIC_MAX_CONCURRENT_REQUESTS
+                        value: '{"initial": 1000, "existing": 10000}'
+                      # BEAM memory tuning HumanLayer runs in production (Electric >= 1.7).
+                      - name: ELECTRIC_TWEAKS_HANDLER_FULLSWEEP_AFTER
+                        value: '10'
+                      - name: ELECTRIC_SHAPE_SUSPEND_CONSUMER
+                        value: 'true'
+                  ports:
+                      - name: http
+                        containerPort: 3000
+                  startupProbe:
+                      httpGet:
+                          path: /v1/health
+                          port: http
+                      periodSeconds: 10
+                      failureThreshold: 60
+                  readinessProbe:
+                      httpGet:
+                          path: /v1/health
+                          port: http
+                      periodSeconds: 10
+                  livenessProbe:
+                      httpGet:
+                          path: /v1/health
+                          port: http
+                      periodSeconds: 30
+                      failureThreshold: 5
+                  resources:
+                      requests:
+                          cpu: 500m
+                          memory: 1Gi
+                      limits:
+                          memory: 3Gi
+                  volumeMounts:
+                      - name: data
+                        mountPath: /var/lib/electric
+    volumeClaimTemplates:
+        - metadata:
+              name: data
+          spec:
+              accessModes: ['ReadWriteOnce']
+              resources:
+                  requests:
+                      storage: 50Gi

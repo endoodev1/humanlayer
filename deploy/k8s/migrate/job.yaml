@@ -1,0 +1,28 @@
+# Runs drizzle migrations (packages/db/drizzle) — the riptide-migrator Lambda's job.
+# Jobs are immutable, so scripts/deploy.sh deletes and re-creates it on every deploy.
+apiVersion: batch/v1
+kind: Job
+metadata:
+    name: riptide-migrate
+spec:
+    backoffLimit: 2
+    activeDeadlineSeconds: 900
+    template:
+        spec:
+            # Don't inject <SERVICE>_PORT env vars (they clash with e.g. ELECTRIC_PORT).
+            enableServiceLinks: false
+            restartPolicy: Never
+            containers:
+                - name: migrate
+                  image: selfhost.local/humanlayer/riptide-jobs
+                  imagePullPolicy: IfNotPresent
+                  command: ['bun', '/usr/src/app/apps/riptide-migrator/selfhost/migrate.ts']
+                  envFrom:
+                      - secretRef:
+                            name: humanlayer-secrets
+                  resources:
+                      requests:
+                          cpu: 50m
+                          memory: 128Mi
+                      limits:
+                          memory: 512Mi

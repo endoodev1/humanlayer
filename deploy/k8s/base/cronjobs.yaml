@@ -1,0 +1,71 @@
+# Replacements for the stale-daemon-sweeper and database-maintenance Lambdas.
+# Both read DATABASE_URL directly, so no AWS Secrets Manager is involved.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+    name: stale-daemon-sweeper
+spec:
+    schedule: '* * * * *'
+    concurrencyPolicy: Forbid
+    startingDeadlineSeconds: 50
+    successfulJobsHistoryLimit: 1
+    failedJobsHistoryLimit: 3
+    jobTemplate:
+        spec:
+            backoffLimit: 0
+            activeDeadlineSeconds: 55
+            ttlSecondsAfterFinished: 600
+            template:
+                spec:
+                    # Don't inject <SERVICE>_PORT env vars (they clash with e.g. ELECTRIC_PORT).
+                    enableServiceLinks: false
+                    restartPolicy: Never
+                    containers:
+                        - name: sweeper
+                          image: selfhost.local/humanlayer/riptide-jobs
+                          imagePullPolicy: IfNotPresent
+                          workingDir: /usr/src/app/apps/stale-daemon-sweeper
+                          command: ['bun', 'index.ts']
+                          envFrom:
+                              - secretRef:
+                                    name: humanlayer-secrets
+                          resources:
+                              requests:
+                                  cpu: 20m
+                                  memory: 96Mi
+                              limits:
+                                  memory: 256Mi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+    name: database-maintenance
+spec:
+    schedule: '17 3 * * *'
+    concurrencyPolicy: Forbid
+    successfulJobsHistoryLimit: 1
+    failedJobsHistoryLimit: 3
+    jobTemplate:
+        spec:
+            backoffLimit: 1
+            activeDeadlineSeconds: 900
+            template:
+                spec:
+                    # Don't inject <SERVICE>_PORT env vars (they clash with e.g. ELECTRIC_PORT).
+                    enableServiceLinks: false
+                    restartPolicy: Never
+                    containers:
+                        - name: maintenance
+                          image: selfhost.local/humanlayer/riptide-jobs
+                          imagePullPolicy: IfNotPresent
+                          workingDir: /usr/src/app/apps/database-maintenance-function
+                          command: ['bun', 'index.ts']
+                          envFrom:
+                              - secretRef:
+                                    name: humanlayer-secrets
+                          resources:
+                              requests:
+                                  cpu: 20m
+                                  memory: 128Mi
+                              limits:
+                                  memory: 512Mi

@@ -1,0 +1,30 @@
+# The only thing reachable from the internet: riptide-api's /webhooks/* on
+# hooks.hl.example.com. GitHub (PR status, reviews, checks, installs),
+# WorkOS (membership and seat sync), Stripe and Resend push events here.
+# Every webhook route verifies the sender's signature.
+#
+# Remove it from kustomization.yaml (and set PUBLIC_WEBHOOKS=false in
+# /etc/humanlayer/host.env) to keep everything private; those events then stop.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+    name: humanlayer-public-webhooks
+    annotations:
+        traefik.ingress.kubernetes.io/router.entrypoints: public-https
+spec:
+    ingressClassName: traefik
+    tls:
+        - secretName: humanlayer-wildcard-tls
+          hosts:
+              - hooks.hl.example.com
+    rules:
+        - host: hooks.hl.example.com
+          http:
+              paths:
+                  - path: /webhooks/
+                    pathType: Prefix
+                    backend:
+                        service:
+                            name: riptide-api
+                            port:
+                                name: http

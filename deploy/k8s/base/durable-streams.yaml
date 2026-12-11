@@ -1,0 +1,91 @@
+# Durable streams server (live token streaming, PR status, task diffs).
+# SINGLETON: exactly one pod, never two at once. State lives on the PVC.
+# Internal only: riptide-api calls it directly, browsers go through the proxy.
+# The image starts as root, chowns the data dir, then drops privileges, so
+# don't set runAsNonRoot here.
+apiVersion: v1
+kind: Service
+metadata:
+    name: durable-streams
+spec:
+    selector:
+        app.kubernetes.io/name: durable-streams
+    ports:
+        - name: http
+          port: 4437
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+    name: durable-streams
+spec:
+    serviceName: durable-streams
+    replicas: 1
+    podManagementPolicy: OrderedReady
+    updateStrategy:
+        type: RollingUpdate
+    selector:
+        matchLabels:
+            app.kubernetes.io/name: durable-streams
+    template:
+        metadata:
+            labels:
+                app.kubernetes.io/name: durable-streams
+        spec:
+            # Don't inject <SERVICE>_PORT env vars (they clash with e.g. ELECTRIC_PORT).
+            enableServiceLinks: false
+            terminationGracePeriodSeconds: 120
+            containers:
+                - name: durable-streams
+                  image: selfhost.local/humanlayer/durable-streams
+                  imagePullPolicy: IfNotPresent
+                  env:
+                      - name: DS_SERVER__BIND_ADDRESS
+                        value: 0.0.0.0:4437
+                      - name: DS_STORAGE__MODE
+                        value: file-fast
+                      - name: DS_STORAGE__DATA_DIR
+                        value: /var/lib/durable-streams
+                      - name: DS_HTTP__ALLOW_WILDCARD_CORS
+                        value: 'true'
+                      # Global quota. HumanLayer sets this a bit below the disk size (175 GiB on 200 GiB).
+                      # Keep it below the PVC size below (here 40 GiB on 50 GiB).
+                      - name: DS_LIMITS__MAX_MEMORY_BYTES
+                        value: '42949672960'
+                      - name: DS_LIMITS__MAX_STREAM_BYTES
+                        value: '104857600'
+                      - name: DS_LIMITS__MAX_STREAM_NAME_SEGMENTS
+                        value: '256'
+                      - name: RUST_LOG
+                        value: info
+                  ports:
+                      - name: http
+                        containerPort: 4437
+                  readinessProbe:
+                      httpGet:
+                          path: /readyz
+                          port: http
+                      periodSeconds: 10
+                  livenessProbe:
+                      httpGet:
+                          path: /healthz
+                          port: http
+                      periodSeconds: 30
+                      failureThreshold: 3
+                  resources:
+                      requests:
+                          cpu: 250m
+                          memory: 512Mi
+                      limits:
+                          memory: 2Gi
+                  volumeMounts:
+                      - name: data
+                        mountPath: /var/lib/durable-streams
+    volumeClaimTemplates:
+        - metadata:
+              name: data
+          spec:
+              accessModes: ['ReadWriteOnce']
+              resources:
+                  requests:
+                      storage: 50Gi

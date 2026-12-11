@@ -1,0 +1,25 @@
+# One wildcard certificate for every hostname, used by both Ingresses.
+# Needs a cert-manager ClusterIssuer named letsencrypt with a DNS-01 solver for
+# your DNS provider (see ../../../README.md, "TLS").
+#
+# - One DNS-01 challenge: TXT _acme-challenge.hl.example.com, created in the
+#   closest PUBLIC zone above it (e.g. example.com) and deleted after validation.
+# - Certificate Transparency logs only show *.hl.example.com, not the
+#   app/cloud/riptide-api/sync names that live in the private zone.
+# - Don't add the bare hl.example.com here: it would need a second value on
+#   the same TXT name, which some DNS-01 webhooks can't handle (one value per name).
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+    name: humanlayer-wildcard
+spec:
+    secretName: humanlayer-wildcard-tls
+    issuerRef:
+        kind: ClusterIssuer
+        name: letsencrypt
+    dnsNames:
+        - '*.hl.example.com'
+    privateKey:
+        algorithm: ECDSA
+        size: 256
+        rotationPolicy: Always

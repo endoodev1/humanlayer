@@ -1,0 +1,16 @@
+# Environment-independent workloads. Overlays add the namespace, config,
+# secrets, image tags and ingress (see ../overlays/hl-devstack).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+labels:
+    - pairs:
+          app.kubernetes.io/part-of: humanlayer
+resources:
+    - postgres.yaml
+    - redis.yaml
+    - electric.yaml
+    - durable-streams.yaml
+    - riptide-api.yaml
+    - riptide-electric-proxy.yaml
+    - web.yaml
+    - cronjobs.yaml

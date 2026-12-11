@@ -1,0 +1,11 @@
+{
+	"CORSRules": [
+		{
+			"AllowedOrigins": ["https://app.hl.example.com", "https://cloud.hl.example.com"],
+			"AllowedMethods": ["GET", "PUT"],
+			"AllowedHeaders": ["*"],
+			"ExposeHeaders": ["ETag"],
+			"MaxAgeSeconds": 3600
+		}
+	]
+}

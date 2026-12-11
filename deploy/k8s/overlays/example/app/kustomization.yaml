@@ -1,0 +1,13 @@
+# Everything except the migrate Job. Applied by scripts/deploy.sh.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: humanlayer
+resources:
+    - namespace.yaml
+    - ../../../base
+    - ingress.yaml
+    - public-webhooks.yaml
+    - certificate.yaml
+components:
+    - ../env
+    - ../images

@@ -1,0 +1,89 @@
+# Postgres 18 in the cluster, as a starting point until managed Postgres 18 is
+# available. Electric needs logical replication (wal_level=logical).
+# To move to managed Postgres later, see README.md "Moving to managed Postgres".
+apiVersion: v1
+kind: Service
+metadata:
+    name: postgres
+spec:
+    selector:
+        app.kubernetes.io/name: postgres
+    ports:
+        - name: postgres
+          port: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+    name: postgres
+spec:
+    serviceName: postgres
+    replicas: 1
+    selector:
+        matchLabels:
+            app.kubernetes.io/name: postgres
+    template:
+        metadata:
+            labels:
+                app.kubernetes.io/name: postgres
+        spec:
+            # Don't inject <SERVICE>_PORT env vars (they clash with e.g. ELECTRIC_PORT).
+            enableServiceLinks: false
+            terminationGracePeriodSeconds: 60
+            containers:
+                - name: postgres
+                  image: docker.io/library/postgres:18
+                  args:
+                      - -c
+                      - wal_level=logical
+                      - -c
+                      - max_replication_slots=10
+                      - -c
+                      - max_wal_senders=10
+                      # Cap WAL kept for a stalled replication slot (Electric down) so the disk can't fill.
+                      - -c
+                      - max_slot_wal_keep_size=10GB
+                      - -c
+                      - max_connections=200
+                      - -c
+                      - shared_buffers=512MB
+                  env:
+                      - name: POSTGRES_DB
+                        value: humanlayer
+                      - name: POSTGRES_USER
+                        value: postgres
+                      - name: POSTGRES_PASSWORD
+                        valueFrom:
+                            secretKeyRef:
+                                name: humanlayer-secrets
+                                key: POSTGRES_PASSWORD
+                  ports:
+                      - name: postgres
+                        containerPort: 5432
+                  readinessProbe:
+                      exec:
+                          command: ['pg_isready', '-U', 'postgres', '-d', 'humanlayer']
+                      periodSeconds: 5
+                  livenessProbe:
+                      exec:
+                          command: ['pg_isready', '-U', 'postgres']
+                      initialDelaySeconds: 30
+                      periodSeconds: 20
+                  resources:
+                      requests:
+                          cpu: 250m
+                          memory: 1Gi
+                      limits:
+                          memory: 2Gi
+                  volumeMounts:
+                      # The postgres:18 image keeps PGDATA under /var/lib/postgresql/18/docker.
+                      - name: data
+                        mountPath: /var/lib/postgresql
+    volumeClaimTemplates:
+        - metadata:
+              name: data
+          spec:
+              accessModes: ['ReadWriteOnce']
+              resources:
+                  requests:
+                      storage: 50Gi

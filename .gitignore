@@ -90,6 +90,8 @@ logs/
 **/*/logs*
 **/scripts
 !/scripts
+!deploy/k8s/scripts
+!deploy/k8s/scripts/**
 !apps/riptide-api/scripts
 !apps/riptide-api/scripts/**
 !apps/riptide-electron/scripts

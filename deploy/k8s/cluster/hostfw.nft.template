@@ -1,0 +1,55 @@
+# Host firewall, rendered by firewall-setup.sh into /etc/hostfw.nft.
+# Its own table, so it never flushes the rules k3s and Docker manage.
+#
+# Inbound from the internet (${WAN_IF}): SSH and (optionally) HTTPS for the
+# public webhook hostname. Everything else only over ${VPN_IF}, your private
+# network (e.g. a WireGuard or Tailscale tunnel this host dials out on, or a
+# private VPC interface), so no VPN port is opened here.
+table inet hostfw
+delete table inet hostfw
+
+table inet hostfw {
+	chain input {
+		type filter hook input priority filter; policy drop;
+
+		ct state established,related accept
+		ct state invalid drop
+		iifname "lo" accept
+		meta l4proto { icmp, ipv6-icmp } accept
+
+		# DHCP / DHCPv6 replies, so the WAN address lease keeps renewing
+		udp dport { 68, 546 } accept
+
+		# SSH from the internet and the VPN
+		tcp dport 22 accept
+
+		# Everything over the VPN: web apps, API, sync, kubectl (6443).
+		# Make sure only trusted peers can send on ${VPN_IF} (e.g. WireGuard
+		# AllowedIPs, or a VPC security group).
+		iifname "${VPN_IF}" accept
+
+		# Pods talking to the host (API server, kubelet, CoreDNS upstream)
+		iifname { "cni0", "flannel.1" } accept
+		ip saddr 10.42.0.0/16 accept
+
+		# Public webhooks: only Traefik's public entrypoint listens on ${WAN_IP}:443
+		${PUBLIC_WEBHOOKS_RULE}
+	}
+
+	chain forward {
+		type filter hook forward priority filter; policy accept;
+
+		# Replies to connections pods opened (e.g. pods -> private DNS / databases
+		# through ${VPN_IF}, pods -> internet).
+		ct state established,related accept
+
+		# Pods' TCP through ${VPN_IF}: clamp MSS to the tunnel MTU.
+		oifname "${VPN_IF}" tcp flags syn tcp option maxseg size set rt mtu
+
+		# Nothing new from the VPN into pods (clients only talk to Traefik on
+		# this host), and no new connections from the internet into pods.
+		iifname "${VPN_IF}" drop
+		iifname "${WAN_IF}" drop
+	}
+
+}
