@@ -51,6 +51,7 @@ import {
 } from '../utils/effect-procedure-test-runtime'
 import { requireExternalTestServices } from '../utils/external-test-services'
 import { createTestDb } from '../utils/test-db'
+import { catalog } from './host-model-catalog'
 
 await requireExternalTestServices()
 
@@ -125,8 +126,8 @@ describe('api/tasks/create', async () => {
 		uid?: string
 		orgId?: string
 		workosOrgId?: string
-		linear?: ReturnType<typeof createMockLinearService>
-		jira?: ReturnType<typeof createMockJiraService>
+		linear?: ReturnType<typeof createMockLinearService> | null
+		jira?: ReturnType<typeof createMockJiraService> | null
 		s3?: ReturnType<typeof createMockS3Service>
 		billingAccess?: TestRuntimeOptions['billingAccess']
 		effectRuntime?: AppRuntime
@@ -304,6 +305,35 @@ describe('api/tasks/create', async () => {
 		expect(response.task.organization_id).toBe(organizationId)
 		expect(response.transactionId).toBeTypeOf('string')
 		expect((await getTaskOrgAcl(response.task.id, organizationId))?.permission_level).toBe('edit')
+	})
+
+	test('accepts effort from the selected host catalog', async () => {
+		const model = 'gpt-7-nova'
+		const hostId = randomUUID()
+		await db
+			.insert(onlineHosts)
+			.values({ host_id: hostId, user_id: userId, organization_id: organizationId, supported_models: catalog })
+		const response = await call(
+			createTaskProcedure,
+			{
+				name: `Task for ${model}`,
+				firstSession: {
+					...firstSessionInput(),
+					codingAgent: 'codelayer',
+					hostId,
+					provider: 'codex',
+					model,
+					effort: 'high',
+					fastMode: false,
+					permissionsMode: 'bypass',
+				},
+			},
+			{ context: makeContext() },
+		)
+
+		expect(response.firstSessionId).toBeTypeOf('string')
+		const [session] = await db.select().from(sessions).where(eq(sessions.id, response.firstSessionId!))
+		expect(session).toMatchObject({ model, provider: 'codex', effort: 'high', fast_mode: false })
 	})
 
 	test.each(['gpt-6-sol', 'gpt-6-luna'])('atomically creates a CodeLayer Codex %s first session', async (model) => {
@@ -1386,6 +1416,25 @@ describe('api/tasks/create', async () => {
 		).rejects.toMatchObject({ code })
 		expect(await db.select().from(tasks).where(eq(tasks.id, taskId))).toHaveLength(0)
 	})
+
+	test.each([
+		{ provider: 'jira' as const, ticketId: 'OPS-7', message: 'Jira is not set up on this deployment' },
+		{ provider: 'linear' as const, ticketId: 'ENG-42', message: 'Linear is not set up on this deployment' },
+	])(
+		'rejects a $provider ticket with BAD_REQUEST when $provider is not set up',
+		async ({ provider, ticketId, message }) => {
+			const taskId = uuidv7()
+
+			await expect(
+				call(
+					createTaskProcedure,
+					{ id: taskId, name: `unconfigured ${provider} task`, ticketProvider: provider, ticketId },
+					{ context: makeContext({ [provider]: null }) },
+				),
+			).rejects.toMatchObject({ code: 'BAD_REQUEST', data: { message } })
+			expect(await db.select().from(tasks).where(eq(tasks.id, taskId))).toHaveLength(0)
+		},
+	)
 
 	test('atomically creates an empty done setup row and first session when no workspace spec exists', async () => {
 		const result = await call(
